@@ -1,9 +1,9 @@
 <template>
-  <div ref="chartContainer" class="tree-map"></div>
+  <div ref="chartContainer" class="sunburst-chart"></div>
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { ref, onMounted, onUnmounted, watch, nextTick, computed } from 'vue'
 import * as echarts from 'echarts'
 import { formatSize, getTypeColor, getFileType, getFileExtension } from '../utils/format'
 
@@ -19,9 +19,15 @@ const emit = defineEmits(['itemClick', 'itemContextmenu'])
 const chartContainer = ref(null)
 let chart = null
 
-function getChartColor(item) {
+const totalSize = computed(() => {
+  return props.data.reduce((sum, item) => sum + (item.size || 0), 0)
+})
+
+function getChartColor(item, index) {
   if (item.isDirectory) {
-    return '#5470c6'
+    // 为目录生成渐变色
+    const colors = ['#5470c6', '#7591c9', '#91b2cb', '#b3d3ce']
+    return colors[index % colors.length]
   }
   const ext = getFileExtension(item.name)
   const type = getFileType(ext)
@@ -32,23 +38,19 @@ function transformData(data) {
   if (!data || data.length === 0) {
     return {
       name: '空目录',
-      value: 0,
-      children: []
+      value: 0
     }
   }
 
-  return {
-    name: 'root',
-    children: data.map(item => ({
-      name: item.name,
-      value: item.size || 1,
-      path: item.path,
-      isDirectory: item.isDirectory,
-      itemStyle: {
-        color: getChartColor(item)
-      }
-    }))
-  }
+  return data.map((item, index) => ({
+    name: item.name,
+    value: item.size || 1,
+    path: item.path,
+    isDirectory: item.isDirectory,
+    itemStyle: {
+      color: getChartColor(item, index)
+    }
+  }))
 }
 
 function initChart() {
@@ -62,10 +64,13 @@ function initChart() {
       formatter: function(params) {
         if (!params.data) return ''
         const item = params.data
+        const percent = totalSize.value > 0
+          ? ((item.value / totalSize.value) * 100).toFixed(1)
+          : 0
         return `
           <div style="padding: 8px;">
             <div style="font-weight: bold; margin-bottom: 4px;">${item.name}</div>
-            <div style="color: #888;">${formatSize(item.value)}</div>
+            <div style="color: #888;">${formatSize(item.value)} (${percent}%)</div>
             ${item.isDirectory ? '<div style="color: #5470c6;">📁 目录</div>' : ''}
           </div>
         `
@@ -73,45 +78,49 @@ function initChart() {
     },
     series: [
       {
-        type: 'treemap',
-        data: transformData(props.data).children,
-        roam: false,
-        nodeClick: false,
-        breadcrumb: {
-          show: false
+        type: 'pie',
+        radius: ['20%', '85%'],
+        center: ['50%', '50%'],
+        data: transformData(props.data),
+        emphasis: {
+          itemStyle: {
+            shadowBlur: 10,
+            shadowOffsetX: 0,
+            shadowColor: 'rgba(0, 0, 0, 0.3)'
+          },
+          focus: 'self'
+        },
+        itemStyle: {
+          borderColor: '#fff',
+          borderWidth: 2
         },
         label: {
           show: true,
           formatter: function(params) {
+            if (!params.data) return ''
             const item = params.data
-            if (!item) return ''
-            const size = formatSize(item.value)
-            // 根据面积调整显示内容
-            return `${item.name}\n${size}`
+            const percent = totalSize.value > 0
+              ? ((item.value / totalSize.value) * 100).toFixed(1)
+              : 0
+            // 只显示占比大于2%的标签
+            if (parseFloat(percent) < 2) return ''
+            return `${item.name}\n${formatSize(item.value)}`
           },
-          fontSize: 12,
+          fontSize: 11,
+          color: '#333',
           overflow: 'truncate',
           ellipsis: '...'
         },
-        upperLabel: {
+        labelLine: {
           show: true,
-          height: 24,
-          color: '#fff'
+          length: 10,
+          length2: 10
         },
-        itemStyle: {
-          borderColor: '#fff',
-          borderWidth: 2,
-          gapWidth: 2
+        labelLayout: {
+          hideOverlap: true
         },
-        levels: [
-          {
-            itemStyle: {
-              borderWidth: 2,
-              borderColor: '#fff',
-              gapWidth: 2
-            }
-          }
-        ]
+        animationType: 'scale',
+        animationEasing: 'elasticOut'
       }
     ]
   }
@@ -130,15 +139,17 @@ function initChart() {
     e.event.preventDefault()
     const pointInPixel = [e.offsetX, e.offsetY]
     if (chart.containPixel('series', pointInPixel)) {
-      const clicked = chart.getOption().series[0].data.find((item, index) => {
-        // 简化处理，直接使用坐标判断
+      const option = chart.getOption()
+      const data = option.series[0].data
+      // 获取点击的数据项
+      const clickedData = data.find((item, index) => {
         return true
       })
-      if (clicked) {
+      if (clickedData) {
         emit('itemContextmenu', {
           clientX: e.event.clientX,
           clientY: e.event.clientY
-        }, clicked)
+        }, clickedData)
       }
     }
   })
@@ -149,7 +160,7 @@ function updateChart() {
 
   chart.setOption({
     series: [{
-      data: transformData(props.data).children
+      data: transformData(props.data)
     }]
   })
 }
@@ -180,7 +191,7 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.tree-map {
+.sunburst-chart {
   width: 100%;
   height: 100%;
   min-height: 300px;

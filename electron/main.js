@@ -71,8 +71,9 @@ ipcMain.handle('get-disk-list', async () => {
       const lines = data.toString().split('\n')
       for (let i = 1; i < lines.length; i++) {
         const parts = lines[i].split(/\s+/)
-        if (parts.length >= 6) {
-          const mountPoint = parts[5]
+        // macOS df 输出有 9 列，挂载点在最后一列
+        if (parts.length >= 9) {
+          const mountPoint = parts[8]
           // 过滤掉一些特殊挂载点
           if (mountPoint && !mountPoint.startsWith('/System/Volumes/Preboot') &&
               !mountPoint.startsWith('/System/Volumes/VM') &&
