@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, shell, dialog } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const { spawn } = require('child_process')
+const { initCachePath, getCache, setCache, clearCache } = require('./cache')
 
 let mainWindow
 
@@ -29,7 +30,9 @@ function createWindow() {
   }
 }
 
+// 初始化缓存
 app.whenReady().then(() => {
+  initCachePath(app.getPath('userData'))
   createWindow()
 
   app.on('activate', () => {
@@ -98,69 +101,111 @@ ipcMain.handle('get-disk-list', async () => {
 })
 
 // 扫描目录
-ipcMain.handle('scan-directory', async (event, dirPath, depth = 1) => {
-  return new Promise((resolve) => {
-    const items = []
+ipcMain.handle('scan-directory', async (event, dirPath, forceRefresh = false) => {
+  // 先检查后端缓存
+  if (!forceRefresh) {
+    const cached = getCache(dirPath)
+    if (cached) {
+      return { items: cached, fromCache: true }
+    }
+  }
+
+  return new Promise(async (resolve) => {
     const errors = []
+    const result = []
 
-    const process = spawn('du', ['-k', `-d${depth}`, dirPath])
+    try {
+      // 获取目录内容（文件和子目录）
+      const entries = await fs.promises.readdir(dirPath, { withFileTypes: true })
+      const total = entries.length
 
-    let outputBuffer = ''
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i]
+        const fullPath = path.join(dirPath, entry.name)
 
-    process.stdout.on('data', (data) => {
-      outputBuffer += data.toString()
-    })
+        // 发送进度事件
+        event.sender.send('scan-progress', {
+          current: i + 1,
+          total,
+          currentItem: entry.name
+        })
 
-    process.stderr.on('data', (data) => {
-      const errorMsg = data.toString()
-      if (!errorMsg.includes('Permission denied')) {
-        errors.push(errorMsg)
-      }
-    })
-
-    process.on('close', (code) => {
-      const lines = outputBuffer.split('\n')
-      const result = []
-
-      for (const line of lines) {
-        if (!line.trim()) continue
-
-        const match = line.match(/^(\d+)\t(.+)$/)
-        if (match) {
-          const sizeKB = parseInt(match[1], 10)
-          const path = match[2]
-
-          // 跳过根路径本身
-          if (path === dirPath) continue
-
-          const name = path.split('/').pop() || path
-          result.push({
-            name,
-            path,
-            size: sizeKB * 1024, // 转换为字节
-            sizeKB,
-            isDirectory: true
-          })
+        try {
+          if (entry.isDirectory()) {
+            // 目录：使用 du 获取大小
+            const sizeInfo = await getDirectorySize(fullPath)
+            result.push({
+              name: entry.name,
+              path: fullPath,
+              size: sizeInfo.size,
+              sizeKB: sizeInfo.sizeKB,
+              isDirectory: true
+            })
+          } else if (entry.isFile()) {
+            // 文件：直接获取文件大小
+            const stats = await fs.promises.lstat(fullPath)
+            result.push({
+              name: entry.name,
+              path: fullPath,
+              size: stats.size,
+              isDirectory: false,
+              isFile: true
+            })
+          }
+        } catch (e) {
+          // 权限错误或其他错误，跳过此项
+          if (!e.message.includes('Permission denied')) {
+            errors.push(e.message)
+          }
         }
       }
 
       // 按大小排序
       result.sort((a, b) => b.size - a.size)
 
+      // 保存到缓存
+      setCache(dirPath, result)
+
       resolve({
         items: result,
         errors: errors.length > 0 ? errors : null
       })
-    })
-
-    process.on('error', (err) => {
+    } catch (e) {
       resolve({
         items: [],
-        errors: [err.message]
+        errors: [e.message]
       })
-    })
+    }
   })
 })
+
+// 获取目录大小的辅助函数
+function getDirectorySize(dirPath) {
+  return new Promise((resolve) => {
+    const process = spawn('du', ['-sk', dirPath])
+    let output = ''
+
+    process.stdout.on('data', (data) => {
+      output += data.toString()
+    })
+
+    process.on('close', () => {
+      const match = output.match(/^(\d+)/)
+      if (match) {
+        resolve({
+          size: parseInt(match[1], 10) * 1024,
+          sizeKB: parseInt(match[1], 10)
+        })
+      } else {
+        resolve({ size: 0, sizeKB: 0 })
+      }
+    })
+
+    process.on('error', () => {
+      resolve({ size: 0, sizeKB: 0 })
+    })
+  })
+}
 
 // 获取目录详细信息（包括文件）
 ipcMain.handle('get-directory-contents', async (event, dirPath) => {
@@ -211,31 +256,7 @@ ipcMain.handle('get-directory-contents', async (event, dirPath) => {
 
 // 获取单个目录的大小
 ipcMain.handle('get-directory-size', async (event, dirPath) => {
-  return new Promise((resolve) => {
-    const process = spawn('du', ['-sk', dirPath])
-
-    let output = ''
-
-    process.stdout.on('data', (data) => {
-      output += data.toString()
-    })
-
-    process.on('close', () => {
-      const match = output.match(/^(\d+)/)
-      if (match) {
-        resolve({
-          size: parseInt(match[1], 10) * 1024,
-          sizeKB: parseInt(match[1], 10)
-        })
-      } else {
-        resolve({ size: 0, sizeKB: 0 })
-      }
-    })
-
-    process.on('error', () => {
-      resolve({ size: 0, sizeKB: 0 })
-    })
-  })
+  return getDirectorySize(dirPath)
 })
 
 // 移动到废纸篓

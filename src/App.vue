@@ -9,6 +9,9 @@
         <button class="btn" @click="goHome" :disabled="currentPath === '' || isScanning">
           主页
         </button>
+        <button class="btn" @click="refreshCurrent" :disabled="currentPath === '' || isScanning">
+          刷新
+        </button>
       </div>
       <Breadcrumb
         :path="currentPath"
@@ -78,8 +81,14 @@
       <div v-else class="scan-view">
         <!-- 加载状态 -->
         <div v-if="isScanning" class="loading-overlay">
-          <div class="loading-spinner"></div>
-          <p>正在扫描 {{ currentPath }}...</p>
+          <div class="progress-bar">
+            <div
+              class="progress-fill"
+              :style="{ width: (scanProgress.total > 0 ? (scanProgress.current / scanProgress.total * 100) : 0) + '%' }"
+            ></div>
+          </div>
+          <p>正在扫描 {{ scanProgress.currentItem || currentPath }}...</p>
+          <p class="progress-text">{{ scanProgress.current }} / {{ scanProgress.total }}</p>
         </div>
 
         <!-- 错误提示 -->
@@ -131,7 +140,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { useDiskStore } from './stores/diskStore'
 import { formatSize, formatPath } from './utils/format'
 import Breadcrumb from './components/Breadcrumb.vue'
@@ -149,6 +158,8 @@ const showPermissionWarning = ref(false)
 const disks = ref([])
 const commonDirectories = ref([])
 const scanResults = ref([])
+
+const scanProgress = ref({ current: 0, total: 0, currentItem: '' })
 
 const contextMenu = ref({
   visible: false,
@@ -185,6 +196,16 @@ onMounted(async () => {
 
   // 获取常用目录
   commonDirectories.value = await window.electronAPI.getCommonDirectories()
+
+  // 监听扫描进度
+  window.electronAPI.onScanProgress((event, data) => {
+    scanProgress.value = data
+  })
+})
+
+// 清理
+onUnmounted(() => {
+  window.electronAPI.offScanProgress()
 })
 
 // 选择目录
@@ -196,10 +217,23 @@ async function selectDirectory() {
 }
 
 // 扫描目录
-async function scanDirectory(path) {
+async function scanDirectory(path, forceRefresh = false) {
   currentPath.value = path
-  isScanning.value = true
   error.value = null
+
+  // 先检查缓存
+  if (!forceRefresh) {
+    const cached = diskStore.getCachedResults(path)
+    if (cached) {
+      scanResults.value = cached.map(item => ({
+        ...item,
+        formattedSize: formatSize(item.size)
+      }))
+      return
+    }
+  }
+
+  isScanning.value = true
 
   try {
     const result = await window.electronAPI.scanDirectory(path, 1)
@@ -215,11 +249,43 @@ async function scanDirectory(path) {
 
     // 缓存结果
     diskStore.cacheResults(path, result.items)
+
+    // 后台预加载最大的子目录
+    preloadLargestDirectory()
   } catch (e) {
     error.value = e.message
     scanResults.value = []
   } finally {
     isScanning.value = false
+  }
+}
+
+// 后台预加载最大的子目录
+function preloadLargestDirectory() {
+  // 找到第一个大于 10MB 的目录
+  const largestDir = scanResults.value.find(item =>
+    item.isDirectory && item.size > 10 * 1024 * 1024
+  )
+
+  if (largestDir) {
+    // 延迟执行，不阻塞当前渲染
+    setTimeout(() => {
+      // 静默扫描，不更新 UI
+      window.electronAPI.scanDirectory(largestDir.path, false).then(result => {
+        if (result.items) {
+          diskStore.cacheResults(largestDir.path, result.items)
+        }
+      }).catch(() => {
+        // 忽略预加载错误
+      })
+    }, 500)
+  }
+}
+
+// 刷新当前目录
+function refreshCurrent() {
+  if (currentPath.value) {
+    scanDirectory(currentPath.value, true)
   }
 }
 
@@ -282,8 +348,8 @@ async function handleContextMenuAction(action) {
       if (confirm(`确定要将 "${item.name}" 移到废纸篓吗？`)) {
         const result = await window.electronAPI.moveToTrash(item.path)
         if (result.success) {
-          // 刷新当前目录
-          await scanDirectory(currentPath.value)
+          // 强制刷新当前目录
+          await scanDirectory(currentPath.value, true)
         } else {
           alert('删除失败: ' + result.error)
         }
@@ -561,17 +627,24 @@ body {
   background: white;
 }
 
-.loading-spinner {
-  width: 40px;
-  height: 40px;
-  border: 3px solid #e8e8ed;
-  border-top-color: #0071e3;
-  border-radius: 50%;
-  animation: spin 1s linear infinite;
+.progress-bar {
+  width: 200px;
+  height: 6px;
+  background: #e8e8ed;
+  border-radius: 3px;
+  overflow: hidden;
 }
 
-@keyframes spin {
-  to { transform: rotate(360deg); }
+.progress-fill {
+  height: 100%;
+  background: #0071e3;
+  transition: width 0.2s;
+}
+
+.progress-text {
+  font-size: 12px;
+  color: #86868b;
+  margin-top: 8px;
 }
 
 .loading-overlay p {

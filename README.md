@@ -69,3 +69,11 @@ npm run electron:build
 3. 添加此应用
 
 无权限时仍可扫描用户目录。
+
+## 缓存说明
+
+扫描结果会缓存到本地，避免重复扫描：
+
+- **缓存位置**：`~/Library/Application Support/macdisk-manager/scan-cache.json`
+- **缓存有效期**：30 分钟
+- **强制刷新**：点击工具栏"刷新"按钮可重新扫描当前目录

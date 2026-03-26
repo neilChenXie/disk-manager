@@ -10,6 +10,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // 扫描目录
   scanDirectory: (path, depth) => ipcRenderer.invoke('scan-directory', path, depth),
 
+  // 扫描进度监听
+  onScanProgress: (callback) => ipcRenderer.on('scan-progress', callback),
+  offScanProgress: (callback) => ipcRenderer.removeListener('scan-progress', callback),
+
   // 获取目录内容
   getDirectoryContents: (path) => ipcRenderer.invoke('get-directory-contents', path),
 
