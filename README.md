@@ -29,6 +29,21 @@ npm run electron:dev
 
 启动后会同时运行 Vite 开发服务器和 Electron 应用。
 
+### 退出应用
+
+推荐以下方式：
+
+1. **关闭 Electron 窗口** - 点击窗口关闭按钮，Electron 退出后 `concurrently` 会自动终止 Vite 进程
+
+2. **终端按 `Ctrl+C`** - 同时终止 Vite 和 Electron 进程
+
+如果端口 5173 仍被占用：
+
+```bash
+lsof -i :5173      # 查看占用进程
+kill <PID>         # 终止进程
+```
+
 ## 仅启动前端
 
 ```bash
