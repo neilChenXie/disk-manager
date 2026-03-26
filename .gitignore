@@ -1,0 +1,34 @@
+# general #
+*.[oa] *~
+.*.sw[po]
+
+## Windows
+Thumbs.db
+desktop.ini
+
+## OS X
+.DS_Store
+.Spotlight-V100
+.Trashes
+._*
+
+# IDEs
+.vscode/
+.idea/
+*.code-workspace
+
+# claude code
+.claude
+
+# nodejs
+node_modules/
+dist/
+build/
+.env
+.env.local
+.env.*.local
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
